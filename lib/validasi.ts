@@ -1,19 +1,15 @@
-import type { supabaseServer } from "./supabase";
+import { query } from "./db";
 import { JENDELA_FOTO_MENIT, tentukanValidasi, type Status } from "./status";
 
 /** Menghitung validasi foto dari laporan dalam 30 menit terakhir. */
-export async function ambilValidasi(
-  db: ReturnType<typeof supabaseServer>,
-  status: Status,
-) {
-  const sejak = new Date(Date.now() - JENDELA_FOTO_MENIT * 60_000).toISOString();
-  const { data, error } = await db
-    .from("laporan_warga")
-    .select("genangan_terlihat")
-    .gte("created_at", sejak);
-  if (error) throw error;
+export async function ambilValidasi(status: Status) {
+  const sejak = new Date(Date.now() - JENDELA_FOTO_MENIT * 60_000);
+  const baris = await query<{ genangan_terlihat: boolean | null }>(
+    "select genangan_terlihat from laporan_warga where created_at >= $1",
+    [sejak],
+  );
   return tentukanValidasi(
     status,
-    (data ?? []).map((l: { genangan_terlihat: boolean | null }) => l.genangan_terlihat),
+    baris.map((l) => l.genangan_terlihat),
   );
 }

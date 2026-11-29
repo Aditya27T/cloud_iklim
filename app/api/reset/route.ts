@@ -1,5 +1,6 @@
 import { cekApiKey } from "@/lib/auth";
-import { supabaseServer } from "@/lib/supabase";
+import { query } from "@/lib/db";
+import { hapusFoto } from "@/lib/foto";
 
 // POST /api/reset
 // Menghapus data sensor, status, laporan, dan foto supaya demo bisa diulang.
@@ -8,26 +9,14 @@ export async function POST(req: Request) {
   if (ditolak) return ditolak;
 
   try {
-    const db = supabaseServer();
+    // Hapus file foto dulu (daftarnya ada di tabel laporan)
+    const foto = await query<{ foto_path: string | null }>(
+      "select foto_path from laporan_warga where foto_path is not null",
+    );
+    for (const f of foto) await hapusFoto(f.foto_path!);
 
-    // Hapus file foto dulu (daftarnya ada di tabel laporan), per 100 file.
-    const { data: foto, error: e1 } = await db
-      .from("laporan_warga")
-      .select("foto_path")
-      .limit(1000);
-    if (e1) throw e1;
-    const paths = (foto ?? [])
-      .map((f: { foto_path: string | null }) => f.foto_path)
-      .filter((p: string | null): p is string => Boolean(p));
-    for (let i = 0; i < paths.length; i += 100) {
-      const { error } = await db.storage.from("laporan").remove(paths.slice(i, i + 100));
-      if (error) throw error;
-    }
-
-    for (const tabel of ["status_log", "sensor_log", "laporan_warga"]) {
-      const { error } = await db.from(tabel).delete().gt("id", 0);
-      if (error) throw error;
-    }
+    // Satu perintah, jadi ketiga tabel dikosongkan sekaligus
+    await query("truncate status_log, sensor_log, laporan_warga restart identity");
     return Response.json({ ok: true, pesan: "Data demo dihapus" });
   } catch (err) {
     console.error("POST /api/reset gagal:", err);

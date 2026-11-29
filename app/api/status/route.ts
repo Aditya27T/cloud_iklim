@@ -1,4 +1,5 @@
-import { supabaseServer } from "@/lib/supabase";
+import { connection } from "next/server";
+import { query } from "@/lib/db";
 import { formatWaktu } from "@/lib/status";
 
 type Bacaan = { tinggi_air: number | string; created_at: string };
@@ -6,25 +7,18 @@ type Bacaan = { tinggi_air: number | string; created_at: string };
 // GET /api/status
 // Status terbaru + data grafik (30 bacaan terakhir) untuk dashboard.
 export async function GET() {
+  await connection(); // selalu ambil data saat diminta, bukan saat build
+
   try {
-    const db = supabaseServer();
+    const [terakhir] = await query(
+      "select * from status_log order by created_at desc, id desc limit 1",
+    );
 
-    const { data: terakhir, error: e1 } = await db
-      .from("status_log")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (e1) throw e1;
+    const bacaan = await query<Bacaan>(
+      "select tinggi_air, created_at from sensor_log order by created_at desc, id desc limit 30",
+    );
 
-    const { data: bacaan, error: e2 } = await db
-      .from("sensor_log")
-      .select("tinggi_air, created_at")
-      .order("created_at", { ascending: false })
-      .limit(30);
-    if (e2) throw e2;
-
-    const grafik = ((bacaan ?? []) as Bacaan[])
+    const grafik = bacaan
       .reverse()
       .map((b) => ({ waktu: formatWaktu(b.created_at), cm: Number(b.tinggi_air) }));
 

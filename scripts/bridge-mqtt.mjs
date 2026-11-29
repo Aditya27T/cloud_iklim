@@ -1,5 +1,5 @@
 // Jembatan MQTT -> backend.
-// Simulator -> HiveMQ -> skrip ini -> POST /api/sensor -> Supabase
+// Simulator -> HiveMQ -> skrip ini -> POST /api/sensor -> PostgreSQL
 // Jalankan: npm run bridge   (harus tetap menyala selama demo)
 import mqtt from "mqtt";
 import { muatEnv } from "./env.mjs";

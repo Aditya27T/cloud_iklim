@@ -1,13 +1,15 @@
-import { supabaseServer } from "@/lib/supabase";
+import { connection } from "next/server";
+import { query } from "@/lib/db";
+import { hapusFoto, simpanFoto } from "@/lib/foto";
 import { jenisGambar } from "@/lib/input";
 import { nilaiFoto } from "@/lib/gemini";
 import { ambilValidasi } from "@/lib/validasi";
+import type { Status } from "@/lib/status";
 
 export const maxDuration = 30;
 
-const BUCKET = "laporan";
-const MAKS_FOTO = 4 * 1024 * 1024; // Vercel membatasi body request sekitar 4,5 MB
-const MAKS_PER_MENIT = 10; // rem sederhana agar kuota Gemini & storage tidak dihabiskan
+const MAKS_FOTO = 4 * 1024 * 1024; // 4 MB
+const MAKS_PER_MENIT = 10; // rem sederhana agar kuota Gemini & penyimpanan tidak dihabiskan
 
 const salah = (error: string, status = 400) => Response.json({ error }, { status });
 
@@ -39,47 +41,42 @@ export async function POST(req: Request) {
   if (!jenis) return salah("Foto harus JPG, PNG, atau WEBP", 415);
 
   try {
-    const db = supabaseServer();
-
-    const semenitLalu = new Date(Date.now() - 60_000).toISOString();
-    const { count, error: e0 } = await db
-      .from("laporan_warga")
-      .select("id", { count: "exact", head: true })
-      .gte("created_at", semenitLalu);
-    if (e0) throw e0;
-    if ((count ?? 0) >= MAKS_PER_MENIT) {
+    const semenitLalu = new Date(Date.now() - 60_000);
+    const [{ jumlah }] = await query<{ jumlah: number }>(
+      "select count(*)::int as jumlah from laporan_warga where created_at >= $1",
+      [semenitLalu],
+    );
+    if (jumlah >= MAKS_PER_MENIT) {
       return salah("Terlalu banyak laporan. Coba lagi sebentar.", 429);
     }
 
     // 1) Simpan foto
-    const path = `${crypto.randomUUID()}.${jenis.ext}`;
-    const { error: e1 } = await db.storage
-      .from(BUCKET)
-      .upload(path, isi, { contentType: jenis.mime });
-    if (e1) throw e1;
-    const fotoUrl = db.storage.from(BUCKET).getPublicUrl(path).data.publicUrl;
+    const nama = `${crypto.randomUUID()}.${jenis.ext}`;
+    await simpanFoto(nama, isi);
 
     // 2) Simpan laporan lebih dulu, supaya tetap tercatat walau Gemini gagal
-    const { data: baris, error: e2 } = await db
-      .from("laporan_warga")
-      .insert({ lokasi, keterangan: keterangan || null, foto_url: fotoUrl, foto_path: path })
-      .select("id, lokasi, keterangan, foto_url, created_at")
-      .single();
-    if (e2) {
-      await db.storage.from(BUCKET).remove([path]); // jangan tinggalkan foto yatim
-      throw e2;
+    let baris;
+    try {
+      [baris] = await query(
+        `insert into laporan_warga (lokasi, keterangan, foto_url, foto_path)
+         values ($1, $2, $3, $4)
+         returning id, lokasi, keterangan, foto_url, created_at`,
+        [lokasi, keterangan || null, `/api/foto/${nama}`, nama],
+      );
+    } catch (err) {
+      await hapusFoto(nama); // jangan tinggalkan foto yatim
+      throw err;
     }
 
     // 3) Penilaian Gemini + validasi ganda. Kegagalan di sini tidak membatalkan laporan.
     const nilai = await nilaiFoto(isi.toString("base64"), jenis.mime);
     if (nilai) {
       try {
-        const { error: e3 } = await db
-          .from("laporan_warga")
-          .update({ genangan_terlihat: nilai.genangan, hasil_gemini: nilai.penjelasan })
-          .eq("id", baris.id);
-        if (e3) throw e3;
-        await perbaruiValidasi(db);
+        await query(
+          "update laporan_warga set genangan_terlihat = $1, hasil_gemini = $2 where id = $3",
+          [nilai.genangan, nilai.penjelasan, baris.id],
+        );
+        await perbaruiValidasi();
       } catch (err) {
         console.error("Gagal menyimpan hasil penilaian:", err);
       }
@@ -100,34 +97,28 @@ export async function POST(req: Request) {
 }
 
 /** Memperbarui penanda validasi pada status terbaru. Status banjirnya tidak diubah. */
-async function perbaruiValidasi(db: ReturnType<typeof supabaseServer>) {
-  const { data: terakhir, error } = await db
-    .from("status_log")
-    .select("id, status")
-    .order("created_at", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  if (error) throw error;
+async function perbaruiValidasi() {
+  const [terakhir] = await query<{ id: number; status: Status }>(
+    "select id, status from status_log order by created_at desc, id desc limit 1",
+  );
   if (!terakhir) return;
-  const validasi = await ambilValidasi(db, terakhir.status);
-  const hasil = await db
-    .from("status_log")
-    .update({ validasi_foto: validasi })
-    .eq("id", terakhir.id);
-  if (hasil.error) throw hasil.error;
+  const validasi = await ambilValidasi(terakhir.status);
+  await query("update status_log set validasi_foto = $1 where id = $2", [
+    validasi,
+    terakhir.id,
+  ]);
 }
 
 // GET /api/laporan : 20 laporan terbaru untuk dashboard
 export async function GET() {
+  await connection(); // selalu ambil data saat diminta, bukan saat build
+
   try {
-    const db = supabaseServer();
-    const { data, error } = await db
-      .from("laporan_warga")
-      .select("id, lokasi, keterangan, foto_url, genangan_terlihat, hasil_gemini, created_at")
-      .order("created_at", { ascending: false })
-      .limit(20);
-    if (error) throw error;
-    return Response.json({ laporan: data ?? [] });
+    const laporan = await query(
+      `select id, lokasi, keterangan, foto_url, genangan_terlihat, hasil_gemini, created_at
+       from laporan_warga order by created_at desc, id desc limit 20`,
+    );
+    return Response.json({ laporan });
   } catch (err) {
     console.error("GET /api/laporan gagal:", err);
     return salah("Gagal mengambil laporan", 500);
