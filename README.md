@@ -21,7 +21,7 @@ Web peringatan banjir untuk memantau tinggi air dan menerima laporan warga.
 
 ## Cara Menjalankan (Windows, Node.js 20.9+)
 ```
-git clone https://github.com/nisajs/cloud_iklim.git
+git clone -b postgresql https://github.com/nisajs/cloud_iklim.git
 cd cloud_iklim
 npm install
 copy .env.example .env.local
