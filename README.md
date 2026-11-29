@@ -9,7 +9,7 @@ Web peringatan banjir untuk memantau tinggi air dan menerima laporan warga.
 
 ## Teknologi
 - Next.js (tampilan dan API Routes)
-- PostgreSQL (database). Foto disimpan di folder `uploads/` pada komputer server
+- Supabase (database PostgreSQL dan penyimpanan foto)
 - Gemini API (penilaian foto dan pesan peringatan)
 - MQTT (jalur data sensor melalui skrip bridge)
 
@@ -21,17 +21,18 @@ Web peringatan banjir untuk memantau tinggi air dan menerima laporan warga.
 
 ## Cara Menjalankan (Windows, Node.js 20.9+)
 ```
-git clone -b postgresql https://github.com/nisajs/cloud_iklim.git
+git clone https://github.com/nisajs/cloud_iklim.git
 cd cloud_iklim
 npm install
 copy .env.example .env.local
 ```
 Isi `.env.local`:
-- `PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`, `PGDATABASE`
+- `SUPABASE_URL`
+- `SUPABASE_SERVICE_ROLE_KEY`
 - `SENSOR_API_KEY`
 - `SIMULATOR_PIN` (minimal 6 karakter)
 
-Buat database `cloud_iklim` di pgAdmin, lalu jalankan `postgres/schema.sql` lewat Query Tool.
+Jika memakai project Supabase baru, jalankan `supabase/schema.sql` di SQL Editor.
 Lalu:
 ```
 npm run dev
@@ -42,8 +43,8 @@ Buka http://localhost:3000
 
 ## Status Pengembangan
 - Dashboard sudah menampilkan data sensor dan laporan berfoto di lingkungan lokal.
-- Pembaruan dashboard masih mengambil data berkala (sekitar tiap 3 detik).
+- Pembaruan dashboard masih mengambil data berkala (belum Supabase Realtime).
 - Gemini dan MQTT: kode sudah ada, belum diuji dengan layanan asli.
 - Deployment belum dilakukan.
 
-Panduan database: lihat [PANDUAN-POSTGRESQL.md](PANDUAN-POSTGRESQL.md)
+Detail backend: lihat [PANDUAN-BACKEND.md](PANDUAN-BACKEND.md)
